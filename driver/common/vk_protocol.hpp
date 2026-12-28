@@ -18,6 +18,7 @@ using i32 = int32_t;
 
 constexpr u32 kProtocolVersion = 1;
 constexpr u32 kHeaderBytes = 4096;
+constexpr int kSocketFd = 3, kRingFd = 4;  // what the Vulkan process gets from the kernel; 0 to 2 are the usual ones
 constexpr u32 kRingSize = 16u << 20;  // power of two; follows the header page
 constexpr u32 kMaxCommandBytes = 4u << 20;
 constexpr u32 kMaxQueryBytes = 64u << 10;

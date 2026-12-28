@@ -2,8 +2,9 @@
 // Vulkan driver. It is an ordinary Android program next to the kernel, because Vulkan drivers need
 // Android's own C library, and a Windows process has none.
 //
-//   descriptor 0: a socket to the kernel of that process; the end of it is the end of us
-//   descriptor 1: the shared memory with the ring (common/protocol.hpp)
+//   descriptor 3: a socket to the kernel of that process; the end of it is the end of us
+//   descriptor 4: the shared memory with the ring (common/protocol.hpp)
+//   descriptors 1 and 2: the log. Vulkan drivers print there too, some to standard output
 //
 // `pntgpu --probe` only finds out whether the driver has what this takes, and draws a little to be sure. It prints
 // what it is, and in the end "ok" or "no" and the reason; a driver that crashes ends it before that.
@@ -543,7 +544,7 @@ void socket_thread() {
     for (;;) {
         ArenaRequest q;
         ssize_t n;
-        do n = recv(0, &q, sizeof q, 0);
+        do n = recv(kSocketFd, &q, sizeof q, 0);
         while (n < 0 && errno == EINTR);
         if (n != sizeof q) _exit(0);  // the process has ended
         int fd = make_arena(q);
@@ -562,7 +563,7 @@ void socket_thread() {
             c->cmsg_len = CMSG_LEN(sizeof(int));
             memcpy(CMSG_DATA(c), &fd, sizeof fd);
         }
-        if (sendmsg(0, &m, MSG_NOSIGNAL) < 0) _exit(0);
+        if (sendmsg(kSocketFd, &m, MSG_NOSIGNAL) < 0) _exit(0);
         if (fd >= 0) close(fd);
     }
 }
@@ -3037,7 +3038,7 @@ int main(int argc, char** argv) {
         probe();
     }
     signal(SIGPIPE, SIG_IGN);
-    void* m = mmap(nullptr, kHeader + kRingSize, PROT_READ | PROT_WRITE, MAP_SHARED, 1, 0);
+    void* m = mmap(nullptr, kHeader + kRingSize, PROT_READ | PROT_WRITE, MAP_SHARED, kRingFd, 0);
     if (m == MAP_FAILED) return 1;
     g_header = static_cast<Header*>(m);
     g_ring = static_cast<u8*>(m) + kHeader;

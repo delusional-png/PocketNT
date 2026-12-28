@@ -18,6 +18,7 @@ using u64 = uint64_t;
 constexpr u32 kRingSize = 16u << 20;   // a power of two; the ring follows the header's page
 constexpr u32 kHeader = 4096;
 constexpr u32 kGpuAdapter = 0x40000080;  // the kernel's handle of the adapter
+constexpr int kSocketFd = 3, kRingFd = 4;  // what the Vulkan process gets from the kernel; 0 to 2 are the usual ones
 constexpr u32 kArenaTail = 65536;        // the end of an arena stays free: constants are bound 64 KB at a time
 
 struct Header {

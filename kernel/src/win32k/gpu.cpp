@@ -68,7 +68,7 @@ NTSTATUS connect(Escape& e) {
         g_header = reinterpret_cast<Header*>(base);
     }
     if (!wait_word(&g_header->ready, 0, 5000) || g_header->lost) {
-        logf("[gpu] the Vulkan process did not start");
+        logf(g_header->lost ? "[gpu] the Vulkan process has ended: see above" : "[gpu] the Vulkan process does not answer");
         return st::UNSUCCESSFUL;
     }
     e.p = g_ring_at;

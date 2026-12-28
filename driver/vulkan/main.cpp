@@ -1,7 +1,7 @@
 // pntvk: Android-side Vulkan daemon for Windows Vulkan programs (driver/vulkan).
 // Mirrors pntgpu (driver/gpu/server.cpp):
-//   descriptor 0: SOCK_SEQPACKET control socket to the kernel (queries + memory FD passing)
-//   descriptor 1: shared memfd containing pntvk::Header + pntvk::kRingSize command ring
+//   descriptor 3: SOCK_SEQPACKET control socket to the kernel (queries + memory FD passing)
+//   descriptor 4: shared memfd containing pntvk::Header + pntvk::kRingSize command ring
 //
 // Supports `pntvk --probe` to check Vulkan availability and print basic device info.
 #include <fcntl.h>
@@ -800,8 +800,6 @@ int main(int argc, char** argv) {
         return first && run_triangle_test(first->device) ? 0 : 1;
     }
 
-    constexpr int kCtlFd = 0;
-    constexpr int kRingFd = 1;
     const size_t map_size = static_cast<size_t>(kHeaderBytes) + kRingSize;
     void* map = mmap(nullptr, map_size, PROT_READ | PROT_WRITE, MAP_SHARED, kRingFd, 0);
     if (map == MAP_FAILED) return 1;
@@ -823,12 +821,12 @@ int main(int argc, char** argv) {
 
     RingView ring{reinterpret_cast<u8*>(map) + kHeaderBytes, kRingSize, &header->head, &header->tail};
     for (;;) {
-        const int cr = serve_control_once(kCtlFd, daemon);
+        const int cr = serve_control_once(kSocketFd, daemon);
         if (cr < 0) break;
         const DispatchStatus rs = serve_ring_once(*header, ring, daemon, 64);
         if (rs == DispatchStatus::Malformed || rs == DispatchStatus::HandlerError) break;
         if (cr == 0 && rs == DispatchStatus::Empty) {
-            pollfd p{kCtlFd, POLLIN, 0};
+            pollfd p{kSocketFd, POLLIN, 0};
             (void)poll(&p, 1, 2);
             if (p.revents & (POLLHUP | POLLERR | POLLNVAL)) break;
         }
