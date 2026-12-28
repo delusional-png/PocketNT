@@ -1022,6 +1022,9 @@ static const char* hard_error_name(u32 code) {
     case 0xC000007Bu: return "STATUS_INVALID_IMAGE_FORMAT";
     case 0xC000012Fu: return "STATUS_INVALID_IMAGE_NOT_MZ";
     case 0xC0000005u: return "STATUS_ACCESS_VIOLATION";
+    case 0xC0000144u:
+    case 0xD0000144u: return "STATUS_UNHANDLED_EXCEPTION";
+    case 0x40000015u: return "STATUS_FATAL_APP_EXIT";
     default: return nullptr;
     }
 }
