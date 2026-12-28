@@ -96,6 +96,32 @@ static void processes() {
     printf("thread subsystem: %lx, %lu bytes, %lu\n", s, n, sub);
 }
 
+// Whether somebody debugs a program, as those ask that do not want it: with wrong lengths and bad addresses, too.
+static void debuggers() {
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    Query process = (Query)GetProcAddress(nt, "NtQueryInformationProcess"), thread = (Query)GetProcAddress(nt, "NtQueryInformationThread");
+    typedef NTSTATUS(NTAPI * Set)(HANDLE, ULONG, void*, ULONG);
+    Set set = (Set)GetProcAddress(nt, "NtSetInformationThread");
+    HANDLE me = GetCurrentProcess(), here = GetCurrentThread();
+    ULONG *nowhere = (ULONG*)1, n = 0;
+    ULONG64 v[2] = {99};
+    NTSTATUS port = process(me, 7, v, 8, &n);
+    printf("debug port: %lx, %llu, %lu bytes", port, v[0], n);
+    NTSTATUS object = process(me, 0x1E, v, 8, (ULONG*)v);  // one address for the handle and the length
+    printf("; object: %lx, %llu", object, v[0]);
+    v[0] = 0;
+    NTSTATUS flags = process(me, 0x1F, v, 4, &n);
+    printf("; flags: %lx, %llu, %lu bytes\n", flags, v[0], n);
+    printf("wrong: length %lx, handle %lx, address %lx, alignment %lx, address of the length %lx, without a length %lx\n",
+           process(me, 0x1E, v, 9, 0), process((HANDLE)0x9998, 0x1E, v, 8, 0), process(me, 0x1E, 0, 8, 0),
+           process(me, 0x1E, (char*)v + 1, 8, 0), process(me, 0x1E, v, 8, nowhere), process(me, 0x1E, v, 0, nowhere));
+    BYTE before = 9, after = 9;
+    thread(here, 0x11, &before, 1, 0);
+    NTSTATUS wrong = set(here, 0x11, &n, 4), right = set(here, 0x11, 0, 0);
+    thread(here, 0x11, &after, 1, 0);
+    printf("hidden: %d, set with a length %lx, without %lx, then %d\n", before, wrong, right, after);
+}
+
 static void memory() {
     QueryMemory query = (QueryMemory)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryVirtualMemory");
     char* p = (char*)VirtualAlloc(0, 0x100000, MEM_RESERVE, PAGE_READWRITE);
@@ -262,6 +288,7 @@ int main() {
     sockets();
     job();
     processes();
+    debuggers();
     memory();
     classes();
     numbers();

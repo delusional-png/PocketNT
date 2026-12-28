@@ -11,6 +11,9 @@ it ends: 0
 group: 1, has processors
 process subsystem: 0, 4 bytes, 0
 thread subsystem: 0, 4 bytes, 0
+debug port: 0, 0, 8 bytes; object: c0000353, 8; flags: 0, 1, 4 bytes
+wrong: length c0000004, handle c0000008, address c0000005, alignment 80000002, address of the length c0000005, without a length c0000005
+hidden: 0, set with a length c0000004, without 0, then 1
 region: 0, 100000 reserved, 3000 committed
 extra bytes: 11111111, 33333333, 22222222
 past the end: 1413

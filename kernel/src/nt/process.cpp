@@ -160,7 +160,32 @@ static NTSTATUS query_remote_process(Process& p, u32 cls, u64 buf, u32 len, u32*
     return st::INVALID_INFO_CLASS;
 }
 
+// Whether an answer of this size can be given. Windows looks at the addresses first, then at the length, and at the handle last.
+// Programs that do not want to be debugged ask with wrong ones, too, and take any other answer for a debugger's.
+static NTSTATUS check_answer(Call& c, u32 size) {
+    const u64 buf = c.arg(2), ret = c.arg(4);
+    const u32 len = c.arg32(3);
+    auto& as = AddressSpace::get();
+    if (len && size >= 4 && (buf & 3)) return st::DATATYPE_MISALIGNMENT;
+    if ((len && !as.writable(buf, len)) || (ret && !as.writable(ret, 4))) return st::ACCESS_VIOLATION;
+    return len == size ? st::SUCCESS : st::INFO_LENGTH_MISMATCH;
+}
+
+// ProcessDebugPort, ProcessDebugObjectHandle and ProcessDebugFlags, of this process or another: nobody is debugged here.
+static NTSTATUS query_debugger(Call& c, u32 cls) {
+    const bool flags = cls == 0x1F;
+    const u32 size = flags ? 4 : 8;
+    NTSTATUS s = check_answer(c, size);
+    if (!nt_success(s)) return s;
+    if (const u64 h = c.arg(0); h != kCurrentProcess && !ref_as<Process>(h, ObjType::Process, s)) return s;
+    const u64 v = flags;  // they are 1 without a debugger
+    std::memcpy(gp<void>(c.arg(2)), &v, size);
+    if (u32* ret = out_ptr<u32>(c.arg(4))) *ret = size;  // last: some give one address for both, and expect the length there
+    return cls == 0x1E ? st::PORT_NOT_SET : st::SUCCESS;
+}
+
 NTSYS(NtQueryInformationProcess) {
+    if (const u32 cls = c.arg32(1); cls == 7 || cls == 0x1E || cls == 0x1F) return query_debugger(c, cls);
     if (auto rp = remote_process(c.arg(0))) return query_remote_process(*rp, c.arg32(1), c.arg(2), c.arg32(3), out_ptr<u32>(c.arg(4)));
     if (!is_self_process(c.arg(0))) return st::NOT_SUPPORTED;
     u32 cls = c.arg32(1);
@@ -188,7 +213,6 @@ NTSYS(NtQueryInformationProcess) {
             }
             return put_fixed(buf, len, ret, pbi);
         }
-        case 7: return put_fixed<u64>(buf, len, ret, 0);            // ProcessDebugPort
         case 0x17: {  // ProcessDeviceMap (query form): {DriveMap, DriveType[32]}
             struct {
                 u32 DriveMap;
@@ -236,8 +260,6 @@ NTSYS(NtQueryInformationProcess) {
         case 0x1A: return put_fixed<u64>(buf, len, ret, g_wow ? p.peb + kWowPeb : 0);  // ProcessWow64Information
         case 0x1B: return put_ustring_info(buf, len, ret, device_path(p.image_path));  // ProcessImageFileName
         case 0x1D: return put_fixed<u32>(buf, len, ret, 0);         // ProcessBreakOnTermination
-        case 0x1E: return st::PORT_NOT_SET;                         // ProcessDebugObjectHandle
-        case 0x1F: return put_fixed<u32>(buf, len, ret, 1);         // ProcessDebugFlags: not debugged
         case 0x22: return put_fixed<u32>(buf, len, ret, 0x0A);      // ProcessExecuteFlags: NX enabled, permanent
         case 0x24: return put_fixed<u32>(buf, len, ret, static_cast<u32>(p.pid * 0x9E3779B1u));  // ProcessCookie
         case 0x25: {  // ProcessImageInformation
@@ -346,6 +368,7 @@ NTSYS(NtSetInformationProcess) {
 
 NTSYS(NtQueryInformationThread) {
     NTSTATUS s;
+    if (c.arg32(1) == 0x11 && !nt_success(s = check_answer(c, 1))) return s;  // ThreadHideFromDebugger
     auto th = thread_of(c, c.arg(0), s);
     if (!th) return s;
     u32 cls = c.arg32(1);
@@ -393,7 +416,7 @@ NTSYS(NtQueryInformationThread) {
         case 9: return put_fixed<u64>(buf, len, ret, th->start);  // ThreadQuerySetWin32StartAddress
         case 0xC: return put_fixed<u32>(buf, len, ret, live_thread_count() <= 1);  // ThreadAmILastThread
         case 0x10: return put_fixed<u32>(buf, len, ret, 0);  // ThreadIsIoPending
-        case 0x11: return put_fixed<u8>(buf, len, ret, 0);   // ThreadHideFromDebugger
+        case 0x11: return put_fixed<u8>(buf, len, ret, th->hidden);  // ThreadHideFromDebugger
         case 0x12: return put_fixed<u32>(buf, len, ret, 0);  // ThreadBreakOnTermination
         case 0x16: return put_fixed<u32>(buf, len, ret, 2);  // ThreadIoPriority: normal
         case 0x18: return put_fixed<u32>(buf, len, ret, 5);  // ThreadPagePriority: normal
@@ -465,6 +488,11 @@ NTSYS(NtSetInformationThread) {
             if (i >= 64) cells = *gp<u64>(t->teb + 0x1780), cells -= cells ? 64 * 8 : 0;
             if (cells) *gp<u64>(cells + u64(i) * 8) = 0;
         }
+    }
+    if (c.arg32(1) == 0x11) {  // ThreadHideFromDebugger: there is nothing to give, and programs ask later whether it is set
+        if (c.arg32(3) != 0) return st::INFO_LENGTH_MISMATCH;
+        th->hidden = true;
+        return st::SUCCESS;
     }
     if (c.arg32(1) == 0x26) {  // ThreadNameInformation (SetThreadDescription)
         if (c.arg32(3) < sizeof(UnicodeString)) return st::INFO_LENGTH_MISMATCH;

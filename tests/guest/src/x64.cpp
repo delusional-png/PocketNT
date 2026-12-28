@@ -85,6 +85,40 @@ static void kept() {
     printf("kept while others throw: %llx %llx %llx, through Windows' code %llx %llx\n", x, y, z, _mm_cvtsi128_si64(a), _mm_cvtsi128_si64(b));
 }
 
+// Four threads at once in new code with accesses that are not aligned: the kernel changes such code while they run it.
+static HANDLE g_go;
+static DWORD WINAPI together(void *code) {
+    alignas(16) uint8_t mine[16];
+    DWORD wrong = 0;
+    WaitForSingleObject(g_go, INFINITE);
+    for (uint64_t k = 1; k < 400; k++) wrong += reinterpret_cast<uint64_t (*)(void *, uint64_t)>(code)(mine + 1, k) != k * 16;
+    return wrong;
+}
+static void unaligned_together() {
+    DWORD wrong = 0;
+    g_go = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    for (int n = 0; n < 150; n++) {
+        auto *code = static_cast<uint8_t *>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)), *p = code;
+        *p++ = 0x31, *p++ = 0xC0;  // xor eax, eax
+        const uint8_t step[] = {0x48, 0x89, 0x11, 0x48, 0x03, 0x01};  // mov [rcx], rdx; add rax, [rcx]
+        for (int i = 0; i < 16; i++, p += sizeof step) memcpy(p, step, sizeof step);
+        *p = 0xC3;
+        ResetEvent(g_go);
+        HANDLE t[4];
+        for (HANDLE &h : t) h = CreateThread(nullptr, 0, together, code, 0, nullptr);
+        SetEvent(g_go);
+        WaitForMultipleObjects(4, t, TRUE, INFINITE);
+        for (HANDLE h : t) {
+            DWORD one = 1;
+            GetExitCodeThread(h, &one);
+            wrong += one;
+            CloseHandle(h);
+        }
+        VirtualFree(code, 0, MEM_RELEASE);
+    }
+    printf("unaligned, four threads at once: %lu wrong\n", wrong);
+}
+
 int main(int count, char **) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     int id[4];
@@ -182,6 +216,7 @@ int main(int count, char **) {
         if (!right) { printf("wrong at %d\n", at); break; }
     }
     printf("unaligned: %d\n", right);
+    unaligned_together();
 
     HANDLE t = CreateThread(nullptr, 0, turns, nullptr, 0, nullptr);
     while (!g_count) Sleep(1);

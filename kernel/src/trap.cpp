@@ -25,6 +25,7 @@
 #include "ke.hpp"
 #include "log.hpp"
 #include "oldcpu.hpp"
+#include "unaligned.hpp"
 #include "syscall.hpp"
 #include "vm.hpp"
 #include "win32k/session.hpp"
@@ -142,8 +143,9 @@ void raise_exception(ucontext_t* uc, const ExceptionRecord& rec) {
     uc->uc_mcontext.pc = g_ntdll.KiUserExceptionDispatcher;
 }
 
-// The translator keeps x64's memory order with ARM64's ordered loads and stores, which need aligned addresses where x64
-// does not. Done here, such an access costs one signal, and not a round through the program's exception handling.
+// The translator keeps x64's memory order with ARM64's ordered loads and stores, and does x64's exchanges with ARM64's atomic
+// instructions. Both need aligned addresses where x64 does not. Done here, such an access costs one signal, and not a round
+// through the program's exception handling.
 static bool run_unaligned(ucontext_t* uc) {
     auto& m = uc->uc_mcontext;
     const u32 w = *gp<u32>(m.pc), size = w >> 30, n = w >> 5 & 31, t = w & 31;
@@ -160,7 +162,7 @@ static bool run_unaligned(ucontext_t* uc) {
         load = opc != 0, is_signed = opc > 1, wide = opc != 3;
         off = static_cast<i64>(static_cast<u64>(w >> 12 & 0x1FF) << 55) >> 55;
     } else {
-        return false;
+        return has_detour(m.pc) || run_unaligned_atomic(uc);
     }
     const u64 at = (n == 31 ? m.sp : m.regs[n]) + static_cast<u64>(off), bytes = 1ull << size;
     auto& as = AddressSpace::get();
@@ -177,6 +179,7 @@ static bool run_unaligned(ucontext_t* uc) {
         std::atomic_thread_fence(std::memory_order_release);
         std::memcpy(gp<void>(at), &v, bytes);
     }
+    if (g_ec) unaligned_again(m.pc);
     m.pc += 4;
     return true;
 }
@@ -184,22 +187,18 @@ static bool run_unaligned(ucontext_t* uc) {
 // x64's locked instructions work at any address, ARM64's atomic ones only within 16 bytes. Where one would reach beyond, the
 // translator asks the kernel, with brk #0xF800 + log2 of the size: x0 is the address, and the new value is
 // ((old & ~x4) ^ x3) + x2, or with x1 = 1, x2 if the old one is x3. The old value goes back in x0, or the new one with
-// x1 = 2. (Seen by running each of them.) They exclude each other; other instructions see the two halves change one after
-// the other.
+// x1 = 2. (Seen by running each of them.)
 static bool run_split_lock(ucontext_t* uc, u32 size) {
-    static std::atomic_flag busy;
     auto& r = uc->uc_mcontext.regs;
     const u64 at = r[0], bytes = 1ull << size;
     if (!AddressSpace::get().writable(at, bytes)) return false;
     u64 old = 0;
-    while (busy.test_and_set(std::memory_order_acquire)) sched_yield();
+    SplitLock lock;
     std::memcpy(&old, gp<void>(at), bytes);
     const u64 mask = ~0ull >> (64 - 8 * bytes);
     const bool differs = r[1] == 1 && old != (r[3] & mask);
     const u64 now = r[1] == 1 ? r[2] : ((old & ~r[4]) ^ r[3]) + r[2];
     if (!differs) std::memcpy(gp<void>(at), &now, bytes);
-    std::atomic_thread_fence(std::memory_order_seq_cst);
-    busy.clear(std::memory_order_release);
     r[0] = r[1] == 2 ? now & mask : old;
     uc->uc_mcontext.pc += 4;
     return true;
@@ -385,6 +384,7 @@ static void on_fault(int sig, siginfo_t* si, void* ucv) {
     }
     if (host_pc(pc) || !g_ntdll.KiUserExceptionDispatcher) dump_and_die(strsignal(sig), si, uc);
     leave_piece(uc);
+    leave_detour(uc, true);
     pc = uc->uc_mcontext.pc;
     u64 addr = reinterpret_cast<u64>(si->si_addr);
     int code = si->si_code;
@@ -880,6 +880,7 @@ static void on_stop(int, siginfo_t*, void* ucv) {
     if (process().exiting.load(std::memory_order_relaxed)) g_stop_seen.fetch_add(1);
     if (!in_program) return;
     leave_piece(uc);
+    leave_detour(uc, false);
     if (stopped()) park();
     if (t_self && t_self->control.load()) obey(t_self, uc), to_emulator(uc);
 }

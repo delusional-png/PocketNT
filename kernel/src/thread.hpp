@@ -58,6 +58,7 @@ struct Thread : Object {
     u64 start = 0, param = 0;
     u32 exit_status = st::PENDING;
     bool exited = false;
+    std::atomic<bool> hidden{false};  // ThreadHideFromDebugger: once set, it stays
     bool alerted = false;        // NtAlertThread
     u32 execution_state = 0;     // SetThreadExecutionState's flags that last
     bool id_alert = false;       // NtAlertThreadByThreadId
