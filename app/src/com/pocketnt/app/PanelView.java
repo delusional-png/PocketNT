@@ -55,15 +55,26 @@ final class PanelView extends View {
     private String typed;  // how much of it Windows has already, null where it is drawn here
     private float unit = 1;  // how many of Windows' pixels one at 96 DPI is
     private final CursorArt cursorArt = new CursorArt();
+    private int cursorSizePct = 100;
 
     PanelView(Context ctx) {
         super(ctx);
         fling = new OverScroller(ctx);
         slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
-        mouseMode = ctx.getSharedPreferences("app", Context.MODE_PRIVATE).getBoolean("mouse mode", false);
+        android.content.SharedPreferences sp = ctx.getSharedPreferences("app", Context.MODE_PRIVATE);
+        mouseMode = sp.getBoolean("mouse mode", false);
+        cursorSizePct = sp.getInt("cursor size", 100);
         setFocusable(true);
         setFocusableInTouchMode(true);
         setBackgroundColor(Color.BLACK);
+    }
+
+    /** Adjusts the virtual mouse pointer size percentage (50%–150%) live. */
+    void setCursorSizePct(int pct) {
+        int clamped = Math.max(40, Math.min(200, pct));
+        if (cursorSizePct == clamped) return;
+        cursorSizePct = clamped;
+        invalidate();
     }
 
     /** Input goes to this link from now on, to a Windows of this DPI. */
@@ -209,9 +220,11 @@ final class PanelView extends View {
         clampCursor();
         float x = dst.left + cursorX * dst.width() / b.getWidth();
         float y = dst.top + cursorY * dst.height() / b.getHeight();
-        if (x < -dp(24) || y < -dp(24) || x > getWidth() + dp(24) || y > getHeight() + dp(24)) return;
+        float cursorScale = Math.max(40, Math.min(200, cursorSizePct)) / 100f;
+        float margin = dp(24) * Math.max(1f, cursorScale);
+        if (x < -margin || y < -margin || x > getWidth() + margin || y > getHeight() + margin) return;
         float z = Math.min(1f, Math.max(0f, (zoom - 1f) / 2f));
-        float size = dp(26 + 6 * z);  // as large as Android's own for a mouse
+        float size = dp(26 + 6 * z) * cursorScale;  // adjustable mouse pointer size
         boolean pressed = virtualButtons != 0 || SystemClock.uptimeMillis() < clickPulseUntil;
         cursorArt.draw(canvas, cursorShape, x, y, size, pressed ? 0.9f : 1f);
     }

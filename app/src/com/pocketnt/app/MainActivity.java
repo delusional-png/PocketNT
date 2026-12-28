@@ -723,6 +723,52 @@ public final class MainActivity extends PanelActivity {
         root.addView(customResRow, crlp);
         refreshRes.run();
 
+        TextView curLabel = new TextView(dlgCtx);
+        curLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        curLabel.setAlpha(0.75f);
+        LinearLayout.LayoutParams cllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cllp.topMargin = dp(14);
+        root.addView(curLabel, cllp);
+
+        final int[] curSizeChosen = {getSharedPreferences("app", MODE_PRIVATE).getInt("cursor size", 100)};
+        int[] curPresets = {50, 75, 100, 125, 150};
+        List<TextView> curChips = new ArrayList<>();
+        Runnable refreshCur = () -> {
+            curLabel.setText(getString(R.string.display_cursor_size, curSizeChosen[0]));
+            for (int i = 0; i < curPresets.length; i++) {
+                boolean active = curSizeChosen[0] == curPresets[i];
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(8));
+                bg.setColor(active ? 0xFF1A73E8 : 0x26808080);
+                curChips.get(i).setBackground(bg);
+                curChips.get(i).setTextColor(active ? Color.WHITE : defaultChipColor);
+            }
+        };
+        LinearLayout curRow = new LinearLayout(dlgCtx);
+        curRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams curRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        curRowLp.topMargin = dp(6);
+        root.addView(curRow, curRowLp);
+        for (int i = 0; i < curPresets.length; i++) {
+            final int cp = curPresets[i];
+            TextView cc = new TextView(dlgCtx);
+            cc.setText(cp + "%");
+            cc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            cc.setGravity(Gravity.CENTER);
+            cc.setPadding(dp(4), dp(8), dp(4), dp(8));
+            cc.setOnClickListener(v -> {
+                curSizeChosen[0] = cp;
+                refreshCur.run();
+            });
+            LinearLayout.LayoutParams cclp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) cclp.leftMargin = dp(6);
+            curRow.addView(cc, cclp);
+            curChips.add(cc);
+        }
+        refreshCur.run();
+
         CheckBox smoothBox = new CheckBox(dlgCtx);
         smoothBox.setText(R.string.display_smooth_zoom);
         smoothBox.setChecked(savedSmoothZoom());
@@ -771,6 +817,7 @@ public final class MainActivity extends PanelActivity {
                             .putInt(PREF_RES_SCALE, resChosen[0])
                             .putInt(PREF_RES_W, cw)
                             .putInt(PREF_RES_H, ch)
+                            .putInt("cursor size", curSizeChosen[0])
                             .putBoolean(PREF_SMOOTH_ZOOM, smooth)
                             .putInt(PREF_THEME, mode)
                             .putInt(PREF_SHAPE, shapes.getCheckedRadioButtonId() - 1)
@@ -778,7 +825,10 @@ public final class MainActivity extends PanelActivity {
                             .putBoolean("stay clear", clearBox.isChecked())
                             .apply();
                     Older.theme(MainActivity.this, mode);
-                    if (panel != null) panel.setSmoothWhenZoomed(smooth);
+                    if (panel != null) {
+                        panel.setSmoothWhenZoomed(smooth);
+                        panel.setCursorSizePct(curSizeChosen[0]);
+                    }
                     turn();
                     if (panel != null) keepClear(panel.getRootWindowInsets());
                     onSize();  // the shape

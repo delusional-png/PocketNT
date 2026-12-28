@@ -255,6 +255,7 @@
     <string name="add32_stop">停止</string>
     <string name="add32_again">当前的 Windows 不是 PocketNT 现在安装的版本。请用“重新安装 Windows”换成能运行 32 位程序的版本。</string>
     <string name="display_res_label">渲染分辨率：%1$d × %2$d</string>
+    <string name="display_cursor_size">鼠标指针大小：%1$d%%</string>
     <string name="display_res_native">原生</string>
     <string name="display_res_custom">自定义</string>
 </resources>
