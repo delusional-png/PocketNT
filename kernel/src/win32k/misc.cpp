@@ -752,11 +752,13 @@ NTSYS(NtUserEnumDisplayDevices) {
 }
 
 // NtUserEnumDisplaySettings(PUNICODE_STRING, mode, DEVMODEW*, flags): mode -1 is the current one,
-// -2 the one in the registry; there is a single mode.
+// -2 the one in the registry, which is the screen's own.
 NTSYS(NtUserEnumDisplaySettings) {
     u64 dm = c.arg(2);
     i32 mode = static_cast<i32>(c.arg32(1));
-    if (!dm || mode > 0) return 0xC0000001u;  // nothing more
+    const std::vector<ScreenMode> all = screen_modes();
+    if (!dm || (mode >= 0 && size_t(mode) >= all.size())) return 0xC0000001u;  // nothing more
+    const ScreenMode m = mode >= 0 ? all[mode] : mode == -1 ? ScreenMode{screen_w(), screen_h(), display().mode_bits} : all.back();
     if (*gp<u16>(dm + 0x44) < 0xBC) return 0xC0000023u;
     std::memset(gp<void>(dm + 0x48), 0, 0xBC - 0x48);
     put_text(dm, u"cdd", 32);
@@ -765,11 +767,40 @@ NTSYS(NtUserEnumDisplaySettings) {
     *gp<u16>(dm + 0x46) = 0;          // dmDriverExtra
     *gp<u32>(dm + 0x48) = 0x7C0020;   // position, bits, width, height, flags, frequency
     *gp<u16>(dm + 0xA6) = static_cast<u16>(system_dpi());  // dmLogPixels
-    *gp<u32>(dm + 0xA8) = 32;
-    *gp<u32>(dm + 0xAC) = static_cast<u32>(screen()->width);
-    *gp<u32>(dm + 0xB0) = static_cast<u32>(screen()->height);
+    *gp<u32>(dm + 0xA8) = m.bits;
+    *gp<u32>(dm + 0xAC) = static_cast<u32>(m.w);
+    *gp<u32>(dm + 0xB0) = static_cast<u32>(m.h);
     *gp<u32>(dm + 0xB8) = 60;
     return 0;
+}
+
+// NtUserChangeDisplaySettings(PUNICODE_STRING, DEVMODEW*, flags, ..): no mode is the one in the registry
+NTSYS(NtUserChangeDisplaySettings) {
+    constexpr u32 kBits = 0x40000, kWidth = 0x80000, kHeight = 0x100000, kFrequency = 0x400000;
+    constexpr u32 kTest = 2, kDirect3D = 0x40 /*Direct3D 9 asks*/, kNoReset = 0x10000000;
+    constexpr u32 kBadMode = static_cast<u32>(-2);
+    const u64 dm = c.arg(1);
+    const u32 flags = c.arg32(2);
+    const std::vector<ScreenMode> all = screen_modes();
+    ScreenMode m = all.back();
+    if (dm) {
+        const u32 has = *gp<u32>(dm + 0x48);
+        m = {screen_w(), screen_h(), display().mode_bits};
+        if (has & kBits && *gp<u32>(dm + 0xA8)) m.bits = *gp<u32>(dm + 0xA8);
+        if (has & kWidth) m.w = *gp<i32>(dm + 0xAC);
+        if (has & kHeight) m.h = *gp<i32>(dm + 0xB0);
+        const u32 rate = has & kFrequency ? *gp<u32>(dm + 0xB8) : 0;
+        if (rate > 1 && rate != 60) return kBadMode;  // 0 and 1: whatever is usual
+        if (std::none_of(all.begin(), all.end(), [&](auto& k) { return k.w == m.w && k.h == m.h && k.bits == m.bits; })) return kBadMode;
+    }
+    // For a picture of 16 bits Direct3D 9 asks for the same 32 as for any other, word for word, but then wants to hear of
+    // 16, and asks again, up to five times, when it does not. So who asks again gets the other answer.
+    if (flags & kDirect3D && display().mode_pid == current_pid() && m.w == screen_w() && m.h == screen_h() && m.bits == display().mode_bits)
+        m.bits = 48 - m.bits;
+    PN_INFO("[screen] %dx%d with %u bits%s", m.w, m.h, m.bits, flags & kTest ? ", only to try" : "");
+    if (flags & (kTest | kNoReset)) return 0;
+    const ScreenMode& own = all.back();
+    return set_screen_mode(m.w == own.w && m.h == own.h && m.bits == own.bits ? nullptr : &m) ? 0 : kBadMode;
 }
 
 // NtUserEnumDisplayMonitors(hdc, RECT*, callback, data)

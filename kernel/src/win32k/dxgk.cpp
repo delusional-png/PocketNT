@@ -155,6 +155,14 @@ NTSYS(NtGdiDdDDIOpenAdapterFromHdc) {
 }
 NTSYS(NtGdiDdDDICloseAdapter) { return st::SUCCESS; }
 
+struct Mode {  // D3DKMT_DISPLAYMODE, which has grown by a word at the end
+    u32 width, height, format, rate, rates[2], order, rotation, output, flags, more;
+};
+static_assert(sizeof(Mode) == 0x2C);
+static Mode mode_of(i32 w, i32 h, u32 format) {
+    return {u32(w), u32(h), format, 60, {60, 1}, 1 /*progressive*/, 1 /*upright*/, 0, 1 /*the monitor can*/, 0};
+}
+
 // D3DKMT_QUERYADAPTERINFO {hAdapter, type, data, size:32}
 NTSYS(NtGdiDdDDIQueryAdapterInfo) {
     u64 p = c.arg(0);
@@ -199,6 +207,10 @@ NTSYS(NtGdiDdDDIQueryAdapterInfo) {
         if (size < 0x820) return st::BUFFER_TOO_SMALL;
         std::memset(gp<void>(data), 0, 0x820);
         put(data, adapter_name(gpu));
+        return st::SUCCESS;
+    case 9:  // CURRENTDISPLAYMODE {source, mode}. Without it Direct3D 9 gives a whole screen up after the first picture.
+        if (size < 4 + sizeof(Mode)) return st::BUFFER_TOO_SMALL;
+        *gp<Mode>(data + 4) = mode_of(screen_w(), screen_h(), display().mode_bits == 16 ? 23 /*R5G6B5*/ : 21 /*A8R8G8B8*/);
         return st::SUCCESS;
     case 11: case 55: return number(0);     // CHECKDRIVERUPDATESTATUS: no driver is being replaced
     case 13: case 56: return number(gpu ? 1105 : 2000);  // DRIVERVERSION: WDDM 1.1 goes with Direct3D 11.0's driver interface, 2.0 with WARP's
@@ -293,6 +305,29 @@ NTSYS(NtUserQueryDisplayConfig) {
     if (c.arg(3)) *gp<u32>(c.arg(3)) = 1;  // DISPLAYCONFIG_TOPOLOGY_INTERNAL
     return st::SUCCESS;
 }
+
+// NtGdiDdDDIGetDisplayModeList({adapter, source, modes*, count}): what Direct3D takes for a whole screen
+NTSYS(NtGdiDdDDIGetDisplayModeList) {
+    const u64 p = c.arg(0);
+    if (!p) return st::INVALID_PARAMETER;
+    std::vector<Mode> all;
+    for (const ScreenMode& m : screen_modes()) {
+        auto add = [&](u32 format) { all.push_back(mode_of(m.w, m.h, format)); };
+        if (m.bits == 16) add(23 /*R5G6B5*/);
+        else add(21 /*A8R8G8B8*/), add(32 /*A8B8G8R8*/);
+    }
+    const u64 out = *gp<u64>(p + 8);
+    u32& count = *gp<u32>(p + 0x10);
+    const u32 room = count;
+    count = u32(all.size());
+    if (!out) return st::SUCCESS;
+    if (room < count) return st::BUFFER_TOO_SMALL;
+    std::copy(all.begin(), all.end(), gp<Mode>(out));
+    return st::SUCCESS;
+}
+
+// Who has the screen for itself: there is one, and it is shown as any window.
+NTSYS(NtGdiDdDDISetVidPnSourceOwner) { return st::SUCCESS; }
 
 // NtUserDisplayConfigGetDeviceInfo(header {type, size, LUID, id})
 NTSYS(NtUserDisplayConfigGetDeviceInfo) {
@@ -557,7 +592,8 @@ static std::shared_ptr<Frame> new_frame(size_t pixels) {
     return f;
 }
 
-// Frames of more than 8 bits a colour become 8-bit ones: R10G10B10A2, and R16G16B16A16_FLOAT, which has linear light.
+// Frames of more or less than 8 bits a colour become 8-bit ones: R10G10B10A2, R16G16B16A16_FLOAT, which has linear light, and
+// B5G6R5, which older games draw.
 static void to_8_bits(const decltype(Object::what)& a, u64 memory, std::vector<u32>& out) {
     out.resize(size_t(a.width) * a.height);
     static const auto& curve = *[] {  // of sRGB, for 0..1 in 4096 steps
@@ -570,7 +606,13 @@ static void to_8_bits(const decltype(Object::what)& a, u64 memory, std::vector<u
     }();
     for (u32 y = 0; y < a.height; ++y) {
         u32* to = out.data() + size_t(y) * a.width;
-        if (a.format >= 23) {
+        if (a.format == 85) {
+            const u16* in = gp<u16>(memory + u64(y) * a.pitch);
+            for (u32 x = 0; x < a.width; ++x) {
+                const u32 v = in[x], r = v >> 11, g = v >> 5 & 0x3F, b = v & 0x1F;
+                to[x] = 0xFF000000u | (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
+            }
+        } else if (a.format >= 23) {
             const u32* in = gp<u32>(memory + u64(y) * a.pitch);
             for (u32 x = 0; x < a.width; ++x) {
                 const u32 v = in[x];
@@ -631,6 +673,17 @@ static NTSTATUS present_composed(Thread* th, u64 p, u32 flags, const std::shared
     return st::SUCCESS;
 }
 
+// The window of this process that has the whole screen: the one in front of its others that covers it.
+static Window* whole_screen_window() {
+    const Rect all{0, 0, screen_w(), screen_h()};
+    for (Window* w = desktop() ? desktop()->first_child() : nullptr; w; w = w->next()) {
+        const Queue* q = w->tid && w->visible() ? find_queue(w->tid) : nullptr;
+        const Rect& r = w->rect();
+        if (q && q->pid == current_pid() && r.left <= 0 && r.top <= 0 && r.right >= all.right && r.bottom >= all.bottom) return w;
+    }
+    return nullptr;
+}
+
 // D3DKMT_PRESENT {hContext, hWindow@8, source@0x10, hSource@0x14, hDestination, colour@0x1C, destination rect@0x20,
 // source rect@0x30, sub rects@0x40, rects*@0x48, present count@0x50, interval@0x54, flags@0x58, ...}
 NTSYS(NtGdiDdDDIPresent) {
@@ -643,8 +696,8 @@ NTSYS(NtGdiDdDDIPresent) {
     auto& a = src->what;
     // DXGI formats: B8G8R8A8, B8G8R8X8 and R8G8B8A8, each with their sRGB and typeless kin.
     bool bgra = (a.format >= 87 && a.format <= 88) || (a.format >= 90 && a.format <= 93), rgba = a.format >= 27 && a.format <= 29;
-    const bool deep = a.format == 10 || (a.format >= 23 && a.format <= 24);
-    if (!bgra && !rgba && !deep) {
+    const bool other_bits = a.format == 10 || (a.format >= 23 && a.format <= 24) || a.format == 85;
+    if (!bgra && !rgba && !other_bits) {
         PN_INFO("[dxgk] a frame of format %u is not supported", a.format);
         return st::NOT_SUPPORTED;
     }
@@ -656,18 +709,21 @@ NTSYS(NtGdiDdDDIPresent) {
             PN_INFO("[dxgk] a frame is not ready after 500 ms");
     }
     std::vector<u32> made;
-    if (deep) to_8_bits(a, src->memory, made);
-    if (!(flags & 1) && !*gp<u64>(p + 8)) return present_composed(c.th, p, flags, src, rgba, made);  // not Blt
+    if (other_bits) to_8_bits(a, src->memory, made);
+    // A flip without a window and without a token is of a program that has the whole screen for itself.
+    const bool whole = (flags & 4) && !*gp<u64>(p + 8) && !*gp<u32>(p + 0x168);
+    if (!(flags & 1) && !*gp<u64>(p + 8) && !whole) return present_composed(c.th, p, flags, src, rgba, made);  // not Blt
     UserGuard lock;
-    Window* w = window(*gp<u64>(p + 8));
+    Window* w = whole ? whole_screen_window() : window(*gp<u64>(p + 8));
+    if (!w && whole) return frame_done(p, nullptr), st::SUCCESS;  // minimized: nobody sees it
     if (!w) return st::INVALID_PARAMETER;
     if (!(flags & 0x40)) to = Rect{0, 0, w->client().width(), w->client().height()};  // DstRectValid
     if (!(flags & 0x80)) from = Rect{0, 0, static_cast<i32>(a.width), static_cast<i32>(a.height)};  // SrcRectValid
     auto b = std::make_shared<Bitmap>();
     b->width = static_cast<i32>(a.width);
     b->height = static_cast<i32>(a.height);
-    b->dib_bits = deep ? reinterpret_cast<u64>(made.data()) : src->memory;
-    b->dib_stride = deep ? static_cast<i32>(a.width * 4) : a.pitch;
+    b->dib_bits = other_bits ? reinterpret_cast<u64>(made.data()) : src->memory;
+    b->dib_stride = other_bits ? static_cast<i32>(a.width * 4) : a.pitch;
     u64 h = window_dc(w, false);
     if (auto d = dc_get(h)) put_frame(*d, to, *b, from, rgba);
     release_dc(h);

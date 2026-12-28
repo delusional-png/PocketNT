@@ -138,6 +138,7 @@ void process_gone(u32 pid) {
     menus_gone(pid);
     cursors_gone(pid);
     accels_gone(pid);
+    mode_gone(pid);
 }
 
 // Programs read the foreground window from shared memory.
