@@ -80,6 +80,7 @@ private:
         u32 state;  // MEM_RESERVE or MEM_COMMIT
         u32 prot;   // meaningful when committed
         u32 type;   // MEM_PRIVATE, MEM_MAPPED, MEM_IMAGE
+        bool reset_hint = false;  // advised reclaimable via MEM_RESET
     };
     struct Alloc {
         u64 size;
@@ -101,6 +102,8 @@ private:
     bool range_free(u64 base, u64 size) const;
     void split_at(u64 addr);
     void apply(u64 start, u64 end, u32 state, u32 prot);
+    u64 discard_range(u64 start, u64 end);
+    bool undo_reset_range(u64 start, u64 end);
     void reload_host_ranges();
     void avoid(u64 base, u64 size);
     bool host_overlaps(u64 base, u64 size) const;

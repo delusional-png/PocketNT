@@ -168,7 +168,54 @@ void AddressSpace::apply(u64 start, u64 end, u32 state, u32 prot) {
     for (auto it = regions_.lower_bound(start); it != regions_.end() && it->first < end; ++it) {
         it->second.state = state;
         it->second.prot = prot;
+        it->second.reset_hint = false;
     }
+}
+
+// Hints to Linux/Android that committed private anonymous pages may be reclaimed under memory pressure.
+// Uses MADV_FREE (lazy reclaim with no extra page fault unless RAM is actually needed) and falls back
+// to MADV_DONTNEED on older kernels that return EINVAL.
+static bool reclaim_pages(void* p, u64 len) {
+    if (!p || !len) return false;
+#ifdef MADV_FREE
+    if (madvise(p, static_cast<size_t>(len), MADV_FREE) == 0) return true;
+    if (errno != EINVAL) return false;
+#endif
+    return madvise(p, static_cast<size_t>(len), MADV_DONTNEED) == 0;
+}
+
+u64 AddressSpace::discard_range(u64 start, u64 end) {
+    if (start >= end) return 0;
+    split_at(start);
+    split_at(end);
+    u64 advised = 0;
+    for (auto it = regions_.lower_bound(start); it != regions_.end() && it->first < end; ++it) {
+        Region& r = it->second;
+        if (r.type != MEM_PRIVATE || r.state != MEM_COMMIT) continue;
+        if ((r.prot & PAGE_GUARD) || (r.prot & 0xFF) == PAGE_NOACCESS) continue;
+        const u64 seg_start = std::max(it->first, start);
+        const u64 seg_end = std::min(r.end, end);
+        if (seg_end <= seg_start) continue;
+        if (reclaim_pages(reinterpret_cast<void*>(seg_start), seg_end - seg_start)) {
+            r.reset_hint = true;
+            advised += seg_end - seg_start;
+        }
+    }
+    return advised;
+}
+
+bool AddressSpace::undo_reset_range(u64 start, u64 end) {
+    if (start >= end) return true;
+    auto it = regions_.upper_bound(start);
+    if (it != regions_.begin() && std::prev(it)->second.end > start) --it;
+    bool preserved = true;
+    for (; it != regions_.end() && it->first < end; ++it) {
+        if (it->second.reset_hint) {
+            it->second.reset_hint = false;
+            preserved = false;
+        }
+    }
+    return preserved;
 }
 
 static u64 zero_bits_limit(u64 zero_bits, u64 limit) {
@@ -239,10 +286,27 @@ NTSTATUS AddressSpace::join_placeholders(u64 start, u64 size) {
 
 NTSTATUS AddressSpace::allocate(u64& base, u64& size, u32 type, u32 prot, const VmPlacement& where) {
     if (!size) return invalid_param(4);
-    if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET))) return invalid_param(5);
+    if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET | MEM_RESET_UNDO))) return invalid_param(5);
     prot = without_targets(prot);
     if (!valid_protection(prot)) return st::INVALID_PAGE_PROTECTION;
-    if (type & MEM_RESET) return st::SUCCESS;  // Contents may be discarded; keeping them is valid.
+    if (type & (MEM_RESET | MEM_RESET_UNDO)) {
+        if (!base) return invalid_param(2);
+        const u64 end = base + size;
+        if (end < base) return st::INVALID_PARAMETER;
+        // On Windows, MEM_RESET / MEM_RESET_UNDO only affect fully covered interior pages;
+        // partial leading or trailing pages are left untouched so neighboring data stays safe.
+        const u64 inner_start = align_up(base, kPage);
+        const u64 inner_end = align_down(end, kPage);
+        std::lock_guard lk(mu_);
+        if (inner_start < inner_end) {
+            if (type & MEM_RESET) {
+                discard_range(inner_start, inner_end);
+            } else if (!undo_reset_range(inner_start, inner_end)) {
+                return st::NOT_COMMITTED;
+            }
+        }
+        return st::SUCCESS;
+    }
     std::lock_guard lk(mu_);
     // Committing with no address picks one, as if MEM_RESERVE were given too.
     if ((type & MEM_COMMIT) && !base) type |= MEM_RESERVE;
