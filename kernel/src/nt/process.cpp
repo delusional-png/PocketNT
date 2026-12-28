@@ -62,13 +62,25 @@ static NTSTATUS put_fixed(u64 buf, u32 len, u32* ret, const T& v) {
 static NTSTATUS query_usage(int host_pid, u32 cls, u64 buf, u32 len, u32* ret) {
     HostProcess h;
     if (host_pid) {
-        u32 fields = cls == 1 ? HP_IO : cls == 3 ? (HP_STAT | HP_STATUS) : (cls == 4 || cls == 0x26) ? HP_STAT : 0;
+        u32 fields = cls == 2 ? HP_IO : cls == 3 ? (HP_STAT | HP_STATUS) : (cls == 4 || cls == 0x26) ? HP_STAT : 0;
         if (fields) host_process(host_pid, h, false, fields);
     } else {
         h.created = ke::boot_time();  // a system process that only has a name, as in the list of processes
     }
     switch (cls) {
-        case 1: {  // ProcessIoCounters {read, write, other operations; the bytes of each}
+        case 1: {  // ProcessQuotaLimits: no limits, and the working set every program starts with, which nothing enforces
+            const struct {
+                u64 paged, nonpaged, least, most, pagefile, time, reserved[4];
+                u32 flags, rate;
+            } q{~u64{0}, ~u64{0}, 50 * 4096, 345 * 4096, ~u64{0}, ~u64{0}, {}, 0xA /*neither is hard*/, 0};
+            static_assert(sizeof q == 0x58);
+            const u32 n = len >= sizeof q ? sizeof q : 0x30;  // QUOTA_LIMITS_EX, or without what came later
+            if (ret) *ret = n;
+            if (len < n) return st::INFO_LENGTH_MISMATCH;
+            std::memcpy(gp<void>(buf), &q, n);
+            return st::SUCCESS;
+        }
+        case 2: {  // ProcessIoCounters {read, write, other operations; the bytes of each}
             u64 v[6] = {h.read_ops, h.write_ops, 0, h.read_bytes, h.write_bytes, 0};
             return put_fixed(buf, len, ret, v);
         }
@@ -94,7 +106,7 @@ static NTSTATUS query_usage(int host_pid, u32 cls, u64 buf, u32 len, u32* ret) {
     return st::INVALID_INFO_CLASS;
 }
 
-static bool is_usage(u32 cls) { return cls == 1 || cls == 3 || cls == 4 || cls == 0x13 || cls == 0x26; }
+static bool is_usage(u32 cls) { return (cls >= 1 && cls <= 4) || cls == 0x13 || cls == 0x26; }
 
 constexpr int kNiceIdle = 15, kNiceBelow = 7;  // what the priority classes are to Linux
 

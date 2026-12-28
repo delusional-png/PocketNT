@@ -315,6 +315,13 @@ static NTSTATUS system_info(u32 cls, u64 buf, u32 len, u32* ret) {
             u32 v[4] = {};
             return put_fixed(buf, len, ret, v);
         }
+        case 0x25: {  // SystemRegistryQuotaInformation {allowed, used, paged pool}: Windows Installer wants to see room
+            const struct {
+                u32 allowed, used;
+                u64 pool;
+            } q{0x7FFFFFFF, 64 << 20, u64{1} << 32};
+            return put_fixed(buf, len, ret, q);
+        }
         case 0x2C:  // SystemCurrentTimeZoneInformation
         case 0x66: {  // SystemDynamicTimeZoneInformation
             u32 n = cls == 0x2C ? 0xAC : 0x1B0;

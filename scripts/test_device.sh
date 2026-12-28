@@ -96,6 +96,7 @@ if command -v zig >/dev/null; then
     guest labels -ladvapi32
     guest firsthand
     guest volume
+    guest usage
     guest limited -ladvapi32
     guest disc
     guest scrolldc -lgdi32 -luser32
