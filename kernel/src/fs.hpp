@@ -5,6 +5,7 @@
 // Lookups are case-insensitive, like NTFS, even though the host file system is not.
 #pragma once
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 #include "nt.hpp"
@@ -43,8 +44,9 @@ struct ResolvedPath {
     std::u16string device;  // set for devices such as \Device\Null, CONOUT$
 };
 
+// If out.exists, info receives the metadata of the resolved host file.
 // Resolves an NT path. Returns OBJECT_PATH_SYNTAX_BAD / OBJECT_PATH_NOT_FOUND on failure.
-NTSTATUS resolve_nt_path(const std::u16string& nt, ResolvedPath& out);
+NTSTATUS resolve_nt_path(const std::u16string& nt, ResolvedPath& out, struct stat* info = nullptr);
 // "C:\\Windows\\System32\\x.dll" form of a host path, empty if outside any drive.
 std::u16string host_to_dos(const std::string& host);
 // \??\C:\... form of a DOS path.

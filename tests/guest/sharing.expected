@@ -1,3 +1,7 @@
+size: 10
+size: 10
+lookup error: 2
+lookup error: 3
 read, both share reading: 0
 read, the first shares nothing: 32
 read, the second shares nothing: 32

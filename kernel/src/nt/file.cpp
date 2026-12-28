@@ -179,7 +179,8 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
         return st::SUCCESS;
     }
     ResolvedPath rp;
-    s = resolve_nt_path(path, rp);
+    struct stat sb;
+    s = resolve_nt_path(path, rp, &sb);
     if (!nt_success(s)) {
         PN_TRACE("    open %s: 0x%x", narrow(path).c_str(), s);
         return s;
@@ -240,8 +241,7 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
     }
     if (!rp.parent_exists) return st::OBJECT_PATH_NOT_FOUND;
 
-    struct stat sb;
-    bool exists = rp.exists && stat(rp.host.c_str(), &sb) == 0;
+    bool exists = rp.exists;
     u32 info = FILE_OPENED;
     const bool drive = exists && !path.empty() && (path.back() == u':' || path.back() == u'}') &&
                        volume_of(rp.host) && volume_of(rp.host)->host == rp.host;  // \\.\C:, a drive as a whole
@@ -811,12 +811,12 @@ static NTSTATUS query_attributes(u64 attrs, bool full, u64 out) {
     NTSTATUS s = object_path(attrs, path);
     if (!nt_success(s)) return s;
     ResolvedPath rp;
-    s = resolve_nt_path(path, rp);
+    struct stat sb;
+    s = resolve_nt_path(path, rp, &sb);
     PN_TRACE("    attributes of %s", narrow(path).c_str());
     if (!nt_success(s)) return s;
     if (!rp.device.empty()) return st::OBJECT_NAME_NOT_FOUND;
-    struct stat sb;
-    if (!rp.exists || stat(rp.host.c_str(), &sb) != 0) return st::OBJECT_NAME_NOT_FOUND;
+    if (!rp.exists) return st::OBJECT_NAME_NOT_FOUND;
     BasicInfo bi = basic_of(sb, rp.host);
     if (!full) {
         std::memcpy(gp<void>(out), &bi, sizeof(bi));

@@ -163,15 +163,8 @@ static void hear_changes() {
 }
 
 // Finds the entry of dir whose name matches comp case-insensitively.
-static bool find_entry(const std::string& dir, const std::string& comp, std::string& out) {
-    struct stat sb;
-    std::string exact = dir + "/" + comp;
-    if (lstat(exact.c_str(), &sb) == 0) {
-        out = comp;
-        return true;
-    }
+static bool find_entry(const std::string& dir, const struct stat& sb, const std::string& comp, std::string& out) {
     const char* path = dir.empty() ? "/" : dir.c_str();
-    if (stat(path, &sb) != 0) return false;
     std::u16string want = fold(widen(comp));
     std::lock_guard lk(g_listings_mu);
     hear_changes();
@@ -222,7 +215,7 @@ static bool device_name(const std::u16string& name, std::u16string& dev) {
     return false;
 }
 
-NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out) {
+NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out, struct stat* info) {
     out = {};
     std::u16string p = nt_in;
     for (auto& c : p)
@@ -302,45 +295,68 @@ NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out) {
         i = j;
     }
 
-    std::string cur = volume->host;
-    out.parent_exists = true;
-    for (size_t k = 0; k < comps.size(); ++k) {
-        std::string name = narrow(comps[k]);
-        std::string real;
-        std::string dir = cur.empty() ? "/" : cur;
-        bool last = k + 1 == comps.size();
-        if (find_entry(dir == "/" ? "" : cur, name, real)) {
-            cur = cur + "/" + real;
-        } else {
-            if (!last) {
-                out.parent_exists = false;
-                out.host = cur + "/" + name;
-                return st::OBJECT_PATH_NOT_FOUND;
-            }
-            cur = cur + "/" + name;
-            out.host = cur;
-            out.exists = false;
-            return st::SUCCESS;
-        }
+    // Let the host walk the whole path once when the spelling matches. On a miss
+    // we still need to resolve case and distinguish a missing leaf from a missing parent.
+    std::string cur = volume->host == "/" && !comps.empty() ? "" : volume->host;
+    for (const auto& comp : comps) {
+        cur += '/';
+        cur += narrow(comp);
     }
     if (cur.empty()) cur = "/";
-    struct stat sb;
+    struct stat local;
+    struct stat& sb = info ? *info : local;
+    out.parent_exists = true;
+    bool found = lstat(cur.c_str(), &sb) == 0;
+    if (!found && !comps.empty()) {
+        // Often only the leaf is missing or has different case. If the parent
+        // matches, use its metadata for the directory listing straight away.
+        std::string dir = cur.substr(0, cur.rfind('/'));
+        struct stat parent;
+        bool have_parent = stat(dir.empty() ? "/" : dir.c_str(), &parent) == 0;
+        if (!have_parent) cur = volume->host;
+        for (size_t k = have_parent ? comps.size() - 1 : 0; k < comps.size(); ++k) {
+            std::string name = narrow(comps[k]);
+            if (!have_parent) {
+                dir = cur == "/" ? "" : cur;
+                cur = dir + "/" + name;
+                found = lstat(cur.c_str(), &sb) == 0;
+                if (found) continue;
+                have_parent = stat(dir.empty() ? "/" : dir.c_str(), &parent) == 0;
+            }
+            std::string real;
+            if (!have_parent || !find_entry(dir, parent, name, real)) {
+                out.host = std::move(cur);
+                out.parent_exists = k + 1 == comps.size();
+                return out.parent_exists ? st::SUCCESS : st::OBJECT_PATH_NOT_FOUND;
+            }
+            cur = dir + "/" + real;
+            have_parent = false;
+        }
+    }
+    out.exists = (found && !S_ISLNK(sb.st_mode)) || stat(cur.c_str(), &sb) == 0;
+    auto redirect = [&](const std::string& ours) {
+        struct stat replacement;
+        if (stat(ours.c_str(), &replacement) == 0) {
+            cur = ours;
+            sb = replacement;
+            out.exists = true;
+        }
+    };
     // Windows' own library for audio devices needs its audio service, and that a sound card's driver:
     // who loads it gets ours (driver/audio).
     // An x64 program gets the x64 ones of our libraries.
     if (drive == u'C' && comps.size() == 3 && ieq(comps[1], u"SysWOW64") && ieq(comps[2], u"MMDevAPI.dll")) {
         const std::string ours = cur.substr(0, cur.rfind('/') + 1) + "pntaudio.dll";
-        if (stat(ours.c_str(), &sb) == 0) cur = ours;
+        redirect(ours);
     }
     if (drive == u'C' && comps.size() == 3 && ieq(comps[1], u"System32")) {
         const bool audio = ieq(comps[2], u"MMDevAPI.dll") || (g_ec && ieq(comps[2], u"pntaudio.dll"));
         if (audio || (g_ec && ieq(comps[2], u"pntd3d.dll"))) {
             std::string ours = cur.substr(0, cur.rfind('/') + 1) + (audio ? "pntaudio" : "pntd3d") + (g_ec ? "64.dll" : ".dll");
-            if (stat(ours.c_str(), &sb) == 0) cur = ours;
+            redirect(ours);
         }
     }
-    out.host = cur;
-    out.exists = stat(cur.c_str(), &sb) == 0;
+    out.host = std::move(cur);
     return st::SUCCESS;
 }
 

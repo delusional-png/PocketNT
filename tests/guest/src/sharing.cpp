@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <initializer_list>
 
 static const wchar_t kFile[] = L"c:\\t\\sharing.txt", kOther[] = L"c:\\t\\sharing2.txt";
 static const DWORD R = GENERIC_READ, W = GENERIC_WRITE, SR = FILE_SHARE_READ, SW = FILE_SHARE_WRITE, SD = FILE_SHARE_DELETE;
@@ -46,6 +47,13 @@ int main(int argc, char **) {
     if (argc > 1) return open(R, SR | SW | SD) == INVALID_HANDLE_VALUE ? static_cast<int>(GetLastError()) : 0;
     setvbuf(stdout, nullptr, _IONBF, 0);
     make(kFile);
+    for (const wchar_t *path : {L"c:\\t\\SHARING.TXT", L"c:\\T\\Sharing.txt", L"c:\\t\\sharing.txt.missing", L"c:\\t\\sharing.missing\\file"}) {
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (GetFileAttributesExW(path, GetFileExInfoStandard, &data))
+            printf("size: %lu\n", data.nFileSizeLow);
+        else
+            printf("lookup error: %lu\n", GetLastError());
+    }
     second("read, both share reading", R, SR, R, SR);
     second("read, the first shares nothing", R, 0, R, SR | SW | SD);
     second("read, the second shares nothing", R, SR, R, 0);
