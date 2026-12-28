@@ -1148,9 +1148,9 @@ NTSTATUS afd_ioctl(Call& c, const std::shared_ptr<File>& f, u64 event, u64 apc, 
                     give_connection(*t, fd);
                     socklen_t len = sizeof here;
                     getsockname(t->fd, reinterpret_cast<sockaddr*>(&here), &len);
-                    // GetAcceptExSockaddrs finds each address after its length.
-                    if (local > 4) *gp<u16>(out + data) = address_out(here, out + data + 2, local - 2);
-                    if (remote > 4) *gp<u16>(out + data + local) = address_out(from, out + data + local + 2, remote - 2);
+                    // GetAcceptExSockaddrs reads each sockaddr at the start of its slot and its length in the last two bytes.
+                    if (local > 4) *gp<u16>(out + data + local - 2) = static_cast<u16>(address_out(here, out + data, local - 2));
+                    if (remote > 4) *gp<u16>(out + data + local + remote - 2) = static_cast<u16>(address_out(from, out + data + local, remote - 2));
                     have = true;
                 }
                 if (data) {
