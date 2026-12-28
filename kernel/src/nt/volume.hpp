@@ -14,6 +14,7 @@ struct Volume;
 void journal_init(const std::string& root);
 // The volume that was opened as a whole, not just its root directory. Not for the drive with a disc.
 const Volume* whole_volume(const File& f);
+const Volume* system_volume();  // C:
 // Both: INVALID_DEVICE_REQUEST for what they do not know. They complete the request themselves if it succeeds.
 NTSTATUS volume_ioctl(Call& c, const std::shared_ptr<File>& f, const Volume& v);
 NTSTATUS volume_fsctl(Call& c, const std::shared_ptr<File>& f, const Volume& v);

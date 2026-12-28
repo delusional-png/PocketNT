@@ -98,6 +98,7 @@ if command -v zig >/dev/null; then
     guest firsthand
     guest volume
     guest usage
+    guest disk
     guest limited -ladvapi32
     guest disc
     guest scrolldc -lgdi32 -luser32

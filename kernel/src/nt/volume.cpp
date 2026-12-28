@@ -17,6 +17,7 @@
 #include "../fs.hpp"
 #include "../log.hpp"
 #include "../nls.hpp"
+#include "../registry.hpp"
 #include "afd.hpp"
 
 namespace pn {
@@ -210,6 +211,12 @@ const Volume* whole_volume(const File& f) {
     return v && !v->optical && v->host == f.host_path ? v : nullptr;
 }
 
+const Volume* system_volume() {
+    for (auto& v : volumes())
+        if (v.letter == u'C') return &v;
+    return nullptr;
+}
+
 void journal(const std::string& host, u32 reason) {
     const Volume* v = volume_of(host);
     if (!v || v->optical || g_base.empty()) return;
@@ -319,13 +326,27 @@ NTSTATUS volume_fsctl(Call& c, const std::shared_ptr<File>& f, const Volume& v) 
     return st::INVALID_DEVICE_REQUEST;
 }
 
-NTSTATUS volume_ioctl(Call& c, const std::shared_ptr<File>&, const Volume& v) {
+// The disk's serial number, by which programs tell computers apart. It is made of the number Windows gave this installation,
+// as Android does not tell the one of the storage: it stays the same, and is another one in each installation.
+static std::string disk_number() {
+    u64 hash = 0xCBF29CE484222325;  // FNV-1a
+    RegistryLock lock;
+    std::shared_ptr<RegNode> key;
+    if (nt_success(reg_open(u"\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Cryptography", false, key)))
+        if (const RegValue* id = reg_value(*key, u"MachineGuid"))
+            for (u8 b : id->data) hash = (hash ^ b) * 0x100000001B3;
+    char text[17];
+    std::snprintf(text, sizeof text, "%016llX", static_cast<unsigned long long>(hash));
+    return text;
+}
+
+NTSTATUS volume_ioctl(Call& c, const std::shared_ptr<File>& f, const Volume& v) {
     struct statvfs sv {};
     statvfs(v.host.c_str(), &sv);
     const u64 bytes = u64(sv.f_blocks) * sv.f_frsize;
     switch (c.arg32(5)) {
         case 0x2D1080: {  // IOCTL_STORAGE_GET_DEVICE_NUMBER {FILE_DEVICE_DISK, disk, partition}
-            const u32 d[3] = {7, 0, v.number};
+            const u32 d[3] = {7, 0, f->dev == Device::WholeDisk ? 0 : v.number};
             return answer(c, d);
         }
         case 0x7405C: return answer(c, bytes);  // IOCTL_DISK_GET_LENGTH_INFO
@@ -340,6 +361,14 @@ NTSTATUS volume_ioctl(Call& c, const std::shared_ptr<File>&, const Volume& v) {
             } d{bytes / (255 * 63 * 512), 12, 255, 63, 512};
             return answer(c, d);
         }
+        case 0x700A0: {  // IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: the same, the size, and nothing of what may follow
+            const struct {
+                u64 cylinders;
+                u32 media, tracks, sectors, sector;
+                u64 bytes, more;
+            } d{bytes / (255 * 63 * 512), 12, 255, 63, 512, bytes, 0};
+            return answer(c, d);
+        }
         case 0x70024: case 0x2D4800: case 0x2D0800: case 0x74800: return finish(c, 0);  // is it writable, is it there
         case 0x2D1400: {  // IOCTL_STORAGE_QUERY_PROPERTY {property, query type}
             if (c.arg32(7) < 8) return st::INVALID_PARAMETER;
@@ -351,11 +380,12 @@ NTSTATUS volume_ioctl(Call& c, const std::shared_ptr<File>&, const Volume& v) {
                 return answer(c, d);
             }
             if (what == 0) {  // StorageDeviceProperty: STORAGE_DEVICE_DESCRIPTOR
-                u8 d[0x40] = {};
-                const u32 head[] = {0x28, sizeof d, 0, 0x28, 0x30, 0, 0, 17 /*BusTypeNvme*/, 0};
+                u8 d[0x50] = {};
+                const u32 head[] = {0x28, sizeof d, 0, 0x28, 0x30, 0, 0x38 /*the serial number*/, 17 /*BusTypeNvme*/, 0};
                 std::memcpy(d, head, sizeof head);
                 std::memcpy(d + 0x28, "Android", 8);
                 std::memcpy(d + 0x30, "Storage", 8);
+                std::memcpy(d + 0x38, disk_number().c_str(), 17);
                 const u32 n = std::min<u32>(c.arg32(9), sizeof d);
                 if (n < 8) return st::BUFFER_TOO_SMALL;
                 std::memcpy(gp<void>(c.arg(8)), d, n);

@@ -196,6 +196,8 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
         // Where it asks to hear of devices that come and go.
         else if (d == u"DEVICEAPI\\CMNOTIFY") attach_endpoint(*(f = make_fd_file(-1, false, Device::CmNotify)), -1);
         else if (d == u"PCWDRV") attach_endpoint(*(f = make_fd_file(-1, false, Device::Pcw)), -1);
+        // The disk the drives are on (nt/volume.cpp): programs ask it for its serial number.
+        else if (d == u"PHYSICALDRIVE0" || d == u"HARDDISK0\\DR0" || d == u"HARDDISK0\\PARTITION0") f = make_fd_file(-1, false, Device::WholeDisk);
         // The kernel crypto driver: bcryptprimitives seeds its generator from it.
         else if (d == u"CNG") f = make_fd_file(-1, false, Device::Random);
         // What bcrypt asks which provider implements an algorithm: nt/ksec.cpp.
@@ -350,6 +352,7 @@ NTSYS(NtReadFile) {
     u32 len = c.arg32(6);
     u64 off_ptr = c.arg(7);
     ssize_t n;
+    if (f->dev == Device::WholeDisk) return st::ACCESS_DENIED;  // there are files, but no sectors
     if (f->dev == Device::Afd) return afd_read_write(c, f, false);
     if (f->dev == Device::Pipe && f->sock) return pipe_read(c, f, buf, len);
     if (f->dev == Device::ConDrv) {
@@ -391,6 +394,7 @@ NTSYS(NtWriteFile) {
     u32 len = c.arg32(6);
     u64 off_ptr = c.arg(7);
     ssize_t n;
+    if (f->dev == Device::WholeDisk) return st::ACCESS_DENIED;
     if (f->dev == Device::Afd) return afd_read_write(c, f, true);
     if (f->dev == Device::Pipe && f->sock) return pipe_write(c, f, buf, len);
     if (f->dev == Device::ConDrv) {
@@ -911,7 +915,7 @@ NTSYS(NtQueryVolumeInformationFile) {
         case 4: {  // FileFsDeviceInformation
             n = 8;
             if (len < n) return st::INFO_LENGTH_MISMATCH;
-            u32 type = f->dev == Device::Disk ? 7 : f->dev == Device::Null ? 0x15 : f->dev == Device::Pipe || f->dev == Device::Afd ? 0x11 : 0x50;
+            u32 type = f->dev == Device::Disk || f->dev == Device::WholeDisk ? 7 : f->dev == Device::Null ? 0x15 : f->dev == Device::Pipe || f->dev == Device::Afd ? 0x11 : 0x50;
             *gp<u32>(buf) = type;
             const Volume* v = volume_of(f->host_path);
             // FILE_DEVICE_IS_MOUNTED, FILE_REMOVABLE_MEDIA
@@ -1209,7 +1213,7 @@ NTSYS(NtDeviceIoControlFile) {
             return s;
         }
     }
-    if (const Volume* v = whole_volume(*f)) {
+    if (const Volume* v = f->dev == Device::WholeDisk ? system_volume() : whole_volume(*f)) {
         s = volume_ioctl(c, f, *v);
         if (s != st::INVALID_DEVICE_REQUEST) return s;
     }
