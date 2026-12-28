@@ -745,6 +745,12 @@ void WINAPI set_uavs(Handle h, UINT start, UINT n, const Handle* uav, const UINT
 }
 void WINAPI set_streams(Handle h, UINT n, UINT, const Handle* o, const UINT* offsets) {
     Use u(h);
+    for (UINT i = 0; i < n && i < 4; ++i) {  // how far stream output has come in each buffer
+        auto* r = static_cast<Resource*>(o[i].p);
+        if (!r || r->written) continue;
+        r->written = u.c.take(256, Upload);  // may submit what there is, so not in the middle of a command
+        if (r->written) memset(u.c.at(r->written), 0, 4);
+    }
     auto& k = u.add<StreamTargetsCmd>(Op::StreamTargets);
     for (UINT i = 0; i < 4; ++i) {
         auto* r = i < n ? static_cast<Resource*>(o[i].p) : nullptr;
@@ -752,10 +758,6 @@ void WINAPI set_streams(Handle h, UINT n, UINT, const Handle* o, const UINT* off
         k.offset[i] = r && offsets ? offsets[i] : ~0u;
         if (r) r->gpu_writes = true;
         u.d.streams[i] = r;
-        if (r && !r->written) {  // how far stream output has come in this buffer
-            r->written = u.c.take(256, Upload);
-            if (r->written) memset(u.c.at(r->written), 0, 4);
-        }
         k.counter[i] = r ? r->written.place() : Place{};
     }
     u.c.push();
