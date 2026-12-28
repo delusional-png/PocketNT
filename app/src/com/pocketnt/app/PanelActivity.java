@@ -251,6 +251,9 @@ abstract class PanelActivity extends Activity implements Link.Listener {
 
     protected static final String PREF_DISPLAY_SCALE = "display_scale_percent";
     protected static final String PREF_SMOOTH_ZOOM = "display_smooth_zoom";
+    protected static final String PREF_RES_SCALE = "display_res_percent";
+    protected static final String PREF_RES_W = "display_res_w";
+    protected static final String PREF_RES_H = "display_res_h";
     protected static final int MIN_SCALE_PERCENT = 100;
     protected static final int MAX_SCALE_PERCENT = 350;
     private static volatile boolean sessionCustomScale;
@@ -271,8 +274,23 @@ abstract class PanelActivity extends Activity implements Link.Listener {
         return getSharedPreferences("app", MODE_PRIVATE).getBoolean(PREF_SMOOTH_ZOOM, true);
     }
 
+    /** Saved render resolution percent (100 = Native, 75, 50, 35, 25, or 0 = Custom WxH). */
+    protected int savedResScale() {
+        int r = getSharedPreferences("app", MODE_PRIVATE).getInt(PREF_RES_SCALE, 100);
+        if (r == 0 || r == 25 || r == 35 || r == 50 || r == 75 || r == 100) return r;
+        return 100;
+    }
+
+    protected int savedCustomResW() {
+        return Math.max(320, Math.min(4096, getSharedPreferences("app", MODE_PRIVATE).getInt(PREF_RES_W, 1280)));
+    }
+
+    protected int savedCustomResH() {
+        return Math.max(240, Math.min(4096, getSharedPreferences("app", MODE_PRIVATE).getInt(PREF_RES_H, 720)));
+    }
+
     /** How large Windows shows things: on a phone's screen about twice as large as on a monitor, so that they can be touched. */
-    private float scale() {
+    protected float scale() {
         if ((getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK) return 1;
         return Math.max(1, getResources().getDisplayMetrics().density / 1.4f);
     }
@@ -287,7 +305,16 @@ abstract class PanelActivity extends Activity implements Link.Listener {
     protected int configuredDpi() {
         int pct = savedDisplayScale();
         if (pct > 0) return Math.max(96, Math.min(480, Math.round(96f * pct / 100f)));
-        return autoDpi();
+        int baseDpi = autoDpi();
+        int res = savedResScale();
+        if (res == 0) {
+            int pw = (panel != null && panel.getWidth() > 0) ? panel.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            int ph = (panel != null && panel.getHeight() > 0) ? panel.getHeight() : getResources().getDisplayMetrics().heightPixels;
+            float ratio = Math.min(1f, Math.min(savedCustomResW() / (float) Math.max(1, pw), savedCustomResH() / (float) Math.max(1, ph)));
+            return Math.max(96, Math.min(480, Math.round(baseDpi * ratio)));
+        }
+        if (res < 100) return Math.max(96, Math.min(480, Math.round(baseDpi * res / 100f)));
+        return baseDpi;
     }
 
     /** The DPI for Windows, in the steps it has itself, so that a pixel of its is one of the screen: text is sharp then. */
@@ -301,13 +328,20 @@ abstract class PanelActivity extends Activity implements Link.Listener {
 
     /** Windows' pixels for the panel. */
     protected int[] desktopSize() {
+        if (panel == null) return new int[] {0, 0};
         int w = panel.getWidth(), h = panel.getHeight();
         if (w <= 0 || h <= 0) return new int[] {0, 0};
+        int resPct = savedResScale();
+        if (resPct == 0) resPct = 100;  // Custom WxH applies to the main desktop, not popped-out windows
         boolean custom = session.running() ? sessionCustomScale : savedDisplayScale() > 0;
-        if (custom) return new int[] {Math.max(320, w), Math.max(320, h)};
-        float each = Math.max(1, scale() * 96 / desktopDpi());
+        if (custom) {
+            int rw = Math.round(w * resPct / 100f), rh = Math.round(h * resPct / 100f);
+            return new int[] {Math.max(320, rw), Math.max(240, rh)};
+        }
+        float each = Math.max(1, scale() * 96 / autoDpi());
         if (each < 1.2f) each = 1;  // things are a little larger or smaller, but sharp
-        return new int[] {Math.max(320, Math.round(w / each)), Math.max(320, Math.round(h / each))};
+        int rw = Math.round(w / each * resPct / 100f), rh = Math.round(h / each * resPct / 100f);
+        return new int[] {Math.max(320, rw), Math.max(240, rh)};
     }
 
     /** The largest size of a shape such as 16:9 within another one, turned like that. A shape of 0:0 is any. */

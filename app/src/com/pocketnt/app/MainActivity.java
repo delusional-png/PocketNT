@@ -26,6 +26,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.CheckBox;
+import android.widget.EditText;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.RadioButton;
@@ -453,8 +457,14 @@ public final class MainActivity extends PanelActivity {
     /** Only here: a program in a window of Android's own fills that. */
     @Override
     protected int[] desktopSize() {
+        if (savedResScale() == 0) {
+            if (panel == null || panel.getWidth() <= 0 || panel.getHeight() <= 0) return new int[] {0, 0};
+            return new int[] {savedCustomResW(), savedCustomResH()};
+        }
         int[] all = super.desktopSize(), shape = SHAPES[shape()];
-        return shaped(all[0], all[1], shape[0], shape[1]);
+        if (all[0] <= 0 || all[1] <= 0) return all;
+        int[] out = shaped(all[0], all[1], shape[0], shape[1]);
+        return new int[] {Math.max(320, out[0]), Math.max(240, out[1])};
     }
 
     /** Whether the desktop turns with the phone. Otherwise it lies on its side, as wide as a PC's. */
@@ -530,6 +540,7 @@ public final class MainActivity extends PanelActivity {
 
         final int defaultChipColor = valueLabel.getCurrentTextColor();
         final boolean[] updatingSlider = {false};
+        final Runnable[] refreshResRef = {null};
         Runnable refresh = () -> {
             int pct = chosen[0];
             if (pct == 0) {
@@ -551,6 +562,7 @@ public final class MainActivity extends PanelActivity {
                 chip.setBackground(bg);
                 chip.setTextColor(active ? Color.WHITE : defaultChipColor);
             }
+            if (refreshResRef[0] != null) refreshResRef[0].run();
         };
 
         for (TextView chip : chips) {
@@ -604,6 +616,113 @@ public final class MainActivity extends PanelActivity {
         }
         root.addView(themes);
 
+        TextView resLabel = new TextView(dlgCtx);
+        resLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        resLabel.setAlpha(0.75f);
+        LinearLayout.LayoutParams rllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rllp.topMargin = dp(14);
+        root.addView(resLabel, rllp);
+
+        final int[] resChosen = {savedResScale()};
+        int[] resPresets = {100, 75, 50, 35, 25, 0};
+        String[] resNames = {getString(R.string.display_res_native), "75%", "50%", "35%", "25%", getString(R.string.display_res_custom)};
+        List<TextView> resChips = new ArrayList<>();
+
+        LinearLayout customResRow = new LinearLayout(dlgCtx);
+        customResRow.setOrientation(LinearLayout.HORIZONTAL);
+        customResRow.setGravity(Gravity.CENTER_VERTICAL);
+        EditText customW = new EditText(dlgCtx);
+        customW.setInputType(InputType.TYPE_CLASS_NUMBER);
+        customW.setText(String.valueOf(savedCustomResW()));
+        customW.setHint("1280");
+        customW.setGravity(Gravity.CENTER);
+        TextView times = new TextView(dlgCtx);
+        times.setText(" \u00D7 ");
+        times.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        EditText customH = new EditText(dlgCtx);
+        customH.setInputType(InputType.TYPE_CLASS_NUMBER);
+        customH.setText(String.valueOf(savedCustomResH()));
+        customH.setHint("720");
+        customH.setGravity(Gravity.CENTER);
+        customResRow.addView(customW, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        customResRow.addView(times);
+        customResRow.addView(customH, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Runnable refreshRes = () -> {
+            int pw = (panel != null && panel.getWidth() > 0) ? panel.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            int ph = (panel != null && panel.getHeight() > 0) ? panel.getHeight() : getResources().getDisplayMetrics().heightPixels;
+            int rw, rh;
+            if (resChosen[0] == 0) {
+                int tw = savedCustomResW(), th = savedCustomResH();
+                try { tw = Integer.parseInt(customW.getText().toString().trim()); } catch (Exception ignored) {}
+                try { th = Integer.parseInt(customH.getText().toString().trim()); } catch (Exception ignored) {}
+                rw = Math.max(320, Math.min(4096, tw));
+                rh = Math.max(240, Math.min(4096, th));
+            } else {
+                float each = chosen[0] == 0 ? Math.max(1f, scale() * 96f / autoDpi) : 1f;
+                if (each < 1.2f) each = 1f;
+                rw = Math.max(320, Math.round(pw / each * resChosen[0] / 100f));
+                rh = Math.max(240, Math.round(ph / each * resChosen[0] / 100f));
+                int shIdx = shapes.getCheckedRadioButtonId() - 1;
+                if (shIdx > 0 && shIdx < SHAPES.length) {
+                    int[] sh = shaped(rw, rh, SHAPES[shIdx][0], SHAPES[shIdx][1]);
+                    rw = Math.max(320, sh[0]);
+                    rh = Math.max(240, sh[1]);
+                }
+            }
+            resLabel.setText(getString(R.string.display_res_label, rw, rh));
+            customResRow.setVisibility(resChosen[0] == 0 ? View.VISIBLE : View.GONE);
+            for (int i = 0; i < resPresets.length; i++) {
+                boolean active = resChosen[0] == resPresets[i];
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(8));
+                bg.setColor(active ? 0xFF1A73E8 : 0x26808080);
+                resChips.get(i).setBackground(bg);
+                resChips.get(i).setTextColor(active ? Color.WHITE : defaultChipColor);
+            }
+        };
+
+        LinearLayout resRow = null;
+        for (int i = 0; i < resPresets.length; i++) {
+            if (i % 3 == 0) {
+                resRow = new LinearLayout(dlgCtx);
+                resRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rrlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rrlp.topMargin = dp(6);
+                root.addView(resRow, rrlp);
+            }
+            final int rp = resPresets[i];
+            TextView rc = new TextView(dlgCtx);
+            rc.setText(resNames[i]);
+            rc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            rc.setGravity(Gravity.CENTER);
+            rc.setPadding(dp(8), dp(8), dp(8), dp(8));
+            rc.setOnClickListener(v -> {
+                resChosen[0] = rp;
+                refreshResRef[0] = refreshRes;
+        TextWatcher resWatcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence cs, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence cs, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable e) { refreshRes.run(); }
+        };
+        customW.addTextChangedListener(resWatcher);
+        customH.addTextChangedListener(resWatcher);
+        shapes.setOnCheckedChangeListener((g, id) -> refreshRes.run());
+        refreshRes.run();
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i % 3 > 0) clp.leftMargin = dp(6);
+            resRow.addView(rc, clp);
+            resChips.add(rc);
+        }
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crlp.topMargin = dp(8);
+        root.addView(customResRow, crlp);
+        refreshRes.run();
+
         CheckBox smoothBox = new CheckBox(dlgCtx);
         smoothBox.setText(R.string.display_smooth_zoom);
         smoothBox.setChecked(savedSmoothZoom());
@@ -643,9 +762,15 @@ public final class MainActivity extends PanelActivity {
                 .setView(scroll)
                 .setPositiveButton(R.string.display_apply, (d, w) -> {
                     boolean smooth = smoothBox.isChecked();
+                    int cw = savedCustomResW(), ch = savedCustomResH();
+                    try { cw = Math.max(320, Math.min(4096, Integer.parseInt(customW.getText().toString().trim()))); } catch (Exception ignored) {}
+                    try { ch = Math.max(240, Math.min(4096, Integer.parseInt(customH.getText().toString().trim()))); } catch (Exception ignored) {}
                     int mode = modes[themes.getCheckedRadioButtonId() - 1];
                     getSharedPreferences("app", MODE_PRIVATE).edit()
                             .putInt(PREF_DISPLAY_SCALE, chosen[0])
+                            .putInt(PREF_RES_SCALE, resChosen[0])
+                            .putInt(PREF_RES_W, cw)
+                            .putInt(PREF_RES_H, ch)
                             .putBoolean(PREF_SMOOTH_ZOOM, smooth)
                             .putInt(PREF_THEME, mode)
                             .putInt(PREF_SHAPE, shapes.getCheckedRadioButtonId() - 1)
