@@ -46,6 +46,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1034,6 +1035,66 @@ void accept_all(int listener) {
 }
 
 }  // namespace
+
+void capture_screen_to_clipboard(bool active_window, bool save_file) {
+    if (!g_frame || g_w <= 0 || g_h <= 0) return;
+    Rect r{0, 0, g_w, g_h};
+    if (active_window) {
+        if (Queue* q = find_queue(foreground_thread())) {
+            if (Window* fw = window(q->active)) {
+                Rect wr = fw->rect();
+                r = intersect(wr, r);
+            }
+        }
+    }
+    i32 cw = r.width(), ch = r.height();
+    if (cw <= 0 || ch <= 0) return;
+    const u32* base = reinterpret_cast<const u32*>(g_frame + kFrameHeader);
+    std::vector<u32> sub;
+    const u32* src = base;
+    if (r.left != 0 || r.top != 0 || cw != g_w || ch != g_h) {
+        sub.resize(size_t(cw) * ch);
+        for (i32 y = 0; y < ch; ++y)
+            std::memcpy(sub.data() + size_t(y) * cw, base + size_t(r.top + y) * g_w + r.left, size_t(cw) * 4);
+        src = sub.data();
+    }
+    clipboard_set_bitmap(src, cw, ch);
+    const std::string& root = fs_root();
+    if (save_file && !root.empty()) {
+        std::string dir = root + "/Users/user/Pictures/Screenshots";
+        mkdir((root + "/Users/user/Pictures").c_str(), 0755);
+        mkdir(dir.c_str(), 0755);
+        time_t now = ::time(nullptr);
+        struct tm tm_now{};
+        localtime_r(&now, &tm_now);
+        char name[64];
+        std::snprintf(name, sizeof name, "/Screenshot_%04d%02d%02d_%02d%02d%02d.bmp",
+                      tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+                      tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
+        int fd = ::open((dir + name).c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            u32 bytes = static_cast<u32>(size_t(cw) * ch * 4);
+            u8 hdr[54]{'B', 'M'};
+            auto p32 = [&](int o, u32 v) { std::memcpy(hdr + o, &v, 4); };
+            p32(2, 54 + bytes);
+            p32(10, 54);
+            p32(14, 40);
+            p32(18, static_cast<u32>(cw));
+            p32(22, static_cast<u32>(-ch));
+            p32(26, 1u | (32u << 16));
+            p32(34, bytes);
+            bool ok = ::write(fd, hdr, 54) == 54;
+            const u8* p = reinterpret_cast<const u8*>(src);
+            for (u32 left = bytes; ok && left;) {
+                ssize_t n = ::write(fd, p, left);
+                if (n <= 0) ok = false;
+                else { p += n; left -= static_cast<u32>(n); }
+            }
+            ::close(fd);
+        }
+    }
+}
+
 
 bool want_services() {
     if (fcntl(kLivenessFd, F_GETFD) < 0) return false;

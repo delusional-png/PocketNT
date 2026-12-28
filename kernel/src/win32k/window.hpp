@@ -502,6 +502,8 @@ private:
 u32 clipboard_sequence();
 std::string clipboard_image();
 void clipboard_set_image(const std::string& line);
+void clipboard_set_bitmap(const u32* pixels, i32 w, i32 h);
+void capture_screen_to_clipboard(bool active_window, bool save_file);
 bool clipboard_text(std::u16string& s);  // for the outside
 void clipboard_set_text(const std::u16string& s);
 void clipboard_gone(u32 pid);
