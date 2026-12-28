@@ -337,6 +337,7 @@ void key(u8 vk, bool down, bool extended = false) {
         in.eaten = 0;
         return;
     }
+    if (vk == 0x2C && down) capture_screen_to_clipboard(alt, (mods & 8) != 0);
     if ((is_win && !down && in.win_alone) || (vk == 0x1B && down && (mods & 15) == 2)) shell_task_list();
     if (vk == 0x1B && down && (mods & 15) == 2) {
         in.eaten = vk;

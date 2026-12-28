@@ -272,6 +272,39 @@ void clipboard_set_image(const std::string& line) {
     announce();
 }
 
+void clipboard_set_bitmap(const u32* pixels, i32 w, i32 h) {
+    if (!pixels || w <= 0 || h <= 0 || w > 4096 || h > 4096 || clip().open_thread) return;
+    auto* bmp = shm_new<ClipItem>();
+    bmp->format = 2;
+    bmp->bmp_w = w;
+    bmp->bmp_h = h;
+    bmp->pixels.assign(pixels, pixels + size_t(w) * h);
+
+    const size_t dib_bytes = 40 + size_t(w) * h * 4;
+    std::vector<u8> dib(dib_bytes, 0);
+    auto put32 = [&](size_t off, u32 v) { std::memcpy(dib.data() + off, &v, 4); };
+    put32(0, 40);
+    put32(4, static_cast<u32>(w));
+    put32(8, static_cast<u32>(h));
+    put32(12, 1u | (32u << 16));
+    put32(20, static_cast<u32>(size_t(w) * h * 4));
+    for (i32 y = 0; y < h; ++y) {
+        const u32* src = pixels + size_t(h - 1 - y) * w;
+        u32* dst = reinterpret_cast<u32*>(dib.data() + 40 + size_t(y) * w * 4);
+        for (i32 x = 0; x < w; ++x) dst[x] = src[x] | 0xFF000000u;
+    }
+    auto* dib_item = shm_new<ClipItem>();
+    dib_item->format = 8;
+    dib_item->global = true;
+    dib_item->handle = mem_handle(dib.data(), dib.size());
+
+    clear();
+    clip().owner = 0;
+    put(bmp);
+    put(dib_item);
+    announce();
+}
+
 bool clipboard_text(std::u16string& s) {
     ClipItem* i = source(13);
     u64 obj = i && i->global ? handle_object(i->handle, TYPE_CLIPDATA) : 0;
