@@ -1415,6 +1415,9 @@ void registry_init(const std::string& root, const std::u16string& user_sid) {
         const std::u16string now = sz_of(ensure(verb, u"command", false), u"");
         if (now.empty() || !program_there(now)) command(verb, u"open");
     }
+    // A program that opens one does not come to these: for as long as nobody chose a browser, Windows takes the type of
+    // all protocols, where its own "Open with" is, made of XAML.
+    command(ensure(ensure(ensure(*classes, u"AllProtocols", false), u"shell", false), u"openas", false), u"open");
 
     // The image's own name is the one of the machine it was made on.
     for (const char16_t* k : {u"ComputerName", u"ActiveComputerName"}) {
