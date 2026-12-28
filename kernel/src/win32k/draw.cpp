@@ -195,6 +195,17 @@ i32 text_width(FontInstance& f, const char16_t* s, size_t n, bool glyphs) {
     return w;
 }
 
+static const u8* text_contrast_lut() {
+    static u8 lut[256];
+    static bool ready = [] {
+        for (int i = 0; i < 256; ++i)
+            lut[i] = static_cast<u8>(std::pow(i / 255.0, 0.75) * 255.0 + 0.5);
+        return true;
+    }();
+    (void)ready;
+    return lut;
+}
+
 i32 draw_text(Dc& d, FontInstance& f, i32 x, i32 baseline, const char16_t* s, size_t n, u32 pixel, const i32* dx,
               bool glyphs, const i32* dy) {
     if (!d.surface) return 0;
@@ -226,6 +237,7 @@ i32 draw_text(Dc& d, FontInstance& f, i32 x, i32 baseline, const char16_t* s, si
                     row[px] = pixel;
                     continue;
                 }
+                al = text_contrast_lut()[al];
                 u32 dst = row[px];
                 u32 dr = dst >> 16 & 0xFF, dg = dst >> 8 & 0xFF, db = dst & 0xFF;
                 dr = (sr * al + dr * (255 - al)) / 255;

@@ -342,7 +342,7 @@ void add_quad(std::vector<Edge>& e, float x0, float y0, float cx, float cy, floa
 // Coverage of the polygon (non-zero winding) over a w x h grid; 4 samples down each pixel,
 // exact coverage across.
 void rasterize(const std::vector<Edge>& edges, i32 w, i32 h, std::vector<u8>& out) {
-    constexpr int kSub = 4;
+    constexpr int kSub = 8;
     std::vector<float> acc(size_t(w) * h + 2, 0.0f);
     std::vector<std::pair<float, int>> xs;
     for (i32 y = 0; y < h; ++y) {

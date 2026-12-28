@@ -38,6 +38,7 @@ void move_size_loop(Call& c, Window* w, u32 hit, bool keyboard, u64 from) {
     q.move_size = h;
     send_message(c, w, 0x231 /*WM_ENTERSIZEMOVE*/, 0, 0);
     bool moved = false, cancelled = false;
+    i32 last_x = sx, last_y = sy;
     while (window(h) && q.capture == h) {
         Msg m;
         if (!next_message(c, q, 0, 0, 0, true, m)) {
@@ -67,6 +68,7 @@ void move_size_loop(Call& c, Window* w, u32 hit, bool keyboard, u64 from) {
             }
         }
         if (m.message == 0x200 || m.message == 0x202) {
+            last_x = m.x; last_y = m.y;
             i32 dx = m.x - sx, dy = m.y - sy;
             if (m.message == 0x202) done = true;
             if (!moved && !keyboard && std::abs(dx) < 4 && std::abs(dy) < 4) {
@@ -122,6 +124,21 @@ void move_size_loop(Call& c, Window* w, u32 hit, bool keyboard, u64 from) {
     if (cancelled && moved) {
         Rect pc = w->child() && w->parent() ? w->parent()->client() : Rect{};
         set_window_pos(c, w, 0, start.left - pc.left, start.top - pc.top, start.width(), start.height(), 0x14);
+    } else if (move && moved && !cancelled && !w->child() && (w->style() & WS_THICKFRAME)) {
+        Rect wa = work_area();
+        i32 snap = dp(12);
+        if (last_y <= wa.top + dp(8) && (w->style() & WS_MAXIMIZEBOX)) {
+            w->normal = start;
+            w->have_normal = true;
+            show_window(c, w, 3 /*SW_MAXIMIZE*/);
+        } else if (last_x <= wa.left + snap || last_x >= wa.right - snap) {
+            w->normal = start;
+            w->have_normal = true;
+            i32 mid = (wa.left + wa.right) / 2;
+            Rect r = last_x <= wa.left + snap ? Rect{wa.left, wa.top, mid, wa.bottom}
+                                              : Rect{mid, wa.top, wa.right, wa.bottom};
+            set_window_pos(c, w, 0, r.left, r.top, r.width(), r.height(), 0x14);
+        }
     }
     if (!w->dead) send_message(c, w, 0x232 /*WM_EXITSIZEMOVE*/, 0, 0);
 }

@@ -1428,6 +1428,23 @@ void registry_init(const std::string& root, const std::u16string& user_sid) {
     // The user has no password, and nobody can log on from elsewhere.
     set_dword(ensure(ensure(ensure(*system, widen(set), false), u"Control", false), u"Lsa", false), u"LimitBlankPasswordUse", 0);
 
+    // Enable ClearType and DirectWrite font smoothing for browsers and DirectWrite apps.
+    if (person) {
+        RegNode& desktop = ensure(ensure(*person, u"Control Panel", false), u"Desktop", false);
+        set_sz(desktop, u"FontSmoothing", u"2");
+        set_dword(desktop, u"FontSmoothingType", 2);
+        set_dword(desktop, u"FontSmoothingOrientation", 1);
+        set_dword(desktop, u"FontSmoothingGamma", 1400);
+    }
+    RegNode* avalon = &machine;
+    for (const char16_t* k : {u"SOFTWARE", u"Microsoft", u"Avalon.Graphics", u"DISPLAY1"}) avalon = &ensure(*avalon, k, false);
+    set_dword(*avalon, u"ClearTypeLevel", 100);
+    set_dword(*avalon, u"EnhancedContrastLevel", 50);
+    set_dword(*avalon, u"GammaLevel", 1800);
+    set_dword(*avalon, u"GrayscaleEnhancedContrastLevel", 50);
+    set_dword(*avalon, u"PixelStructure", 1);
+    set_dword(*avalon, u"TextContrastLevel", 1);
+
     // The Program Compatibility Assistant: its service does not run here, and starting an administrator's
     // program waits five seconds for it.
     RegNode* policy = &machine;
