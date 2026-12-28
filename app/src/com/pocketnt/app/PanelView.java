@@ -959,7 +959,7 @@ final class PanelView extends View {
     private void ensureCursor() {
         Bitmap b = shown;
         if (b == null) return;
-        if (!cursorKnown || cursorX < 0 || cursorY < 0) {
+        if (!cursorKnown) {
             cursorX = b.getWidth() / 2f;
             cursorY = b.getHeight() / 2f;
             cursorKnown = true;
@@ -967,9 +967,10 @@ final class PanelView extends View {
         clampCursor();
     }
 
+    /** A mouse that goes on at the left or the upper edge gets here with less than 0: that is the edge, not a pointer nobody knows. */
     private void clampCursor() {
         Bitmap b = shown;
-        if (b == null || cursorX < 0 || cursorY < 0) return;
+        if (b == null || !cursorKnown) return;
         cursorX = Math.max(0, Math.min(b.getWidth() - 1, cursorX));
         cursorY = Math.max(0, Math.min(b.getHeight() - 1, cursorY));
         if (cursorClip == null || cursorClip.isEmpty()) return;
