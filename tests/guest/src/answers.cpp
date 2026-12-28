@@ -261,6 +261,9 @@ static void processors() {
     for (ULONG i = 0; ok && (i + 1) * 32 <= need; ++i) good += *(DWORD*)(c + 32 * i) == 32 && *(DWORD*)(c + 32 * i + 8) == 256 + i && c[32 * i + 14] == i;
     free(c);
     printf("cpu sets: %d, one for each processor: %d\n", ok, good == (int)si.dwNumberOfProcessors);
+    ULONG highest = 9;
+    BOOL numa = GetNumaHighestNodeNumber(&highest);
+    printf("highest NUMA node: %d, %lu\n", numa, highest);
 }
 
 // Who is at the two ends of a pipe, and which processors' programs run.

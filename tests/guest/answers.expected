@@ -29,6 +29,7 @@ trace before: 4201, start: 0 with a number, query: 0 128 KB, stop: 0, after: 420
 groups: 0 error 122, then 1: 1, the first 0
 caches: levels e, the same both ways, odd 0
 cpu sets: 1, one for each processor: 1
+highest NUMA node: 1, 0
 ends of a pipe: 1 1, sessions 1 1
 ends of a pipe: 1 1, sessions 1 1
 programs for 14c: run

@@ -335,11 +335,12 @@ static NTSTATUS system_info(u32 cls, u64 buf, u32 len, u32* ret) {
         }
         case 0x37:    // SystemNumaProcessorMap
         case 0x3C: {  // SystemNumaAvailableMemory
-            constexpr u32 n = 0x408;
+            const u32 n = len < 8 ? 0x408 : std::min<u32>(len, 0x408);  // GetNumaHighestNodeNumber has room only for the number
             if (ret) *ret = n;
             if (len < n) return st::INFO_LENGTH_MISMATCH;
             std::memset(gp<void>(buf), 0, n);
             *gp<u32>(buf) = 0;  // HighestNodeNumber: one node
+            if (n < 16) return st::SUCCESS;
             if (cls == 0x37) {
                 *gp<u64>(buf + 8) = (1ull << g_config.cpus) - 1;  // GROUP_AFFINITY {Mask, Group 0}
             } else {
